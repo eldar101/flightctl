@@ -58,6 +58,7 @@ var (
 		{"stage-11-false-condition", "Preparing", "", api.DeviceUpdatedStatusUpdating, api.ConditionStatusFalse, api.DeviceSummaryStatusOnline},
 		{"stage-12-valid-build-reboot", "Rebooting", "v1.5.0+build.1", api.DeviceUpdatedStatusUpdating, api.ConditionStatusTrue, api.DeviceSummaryStatusRebooting},
 		{"stage-13-invalid-build-reboot", "Rebooting", "v1.5.0+bad..meta", api.DeviceUpdatedStatusUpdating, api.ConditionStatusTrue, api.DeviceSummaryStatusRebooting},
+		{"stage-14-unavailable-reason", "Retrying", "", api.DeviceUpdatedStatusUpdating, api.ConditionStatusTrue, api.DeviceSummaryStatusOnline},
 	}
 	updateStageChecks = []struct {
 		stage string
@@ -683,7 +684,7 @@ var _ = Describe("DeviceStore create", func() {
 				setLastSeen(db, orgId, tc.name, seen)
 			}
 			for _, check := range updateStageChecks {
-				devices, err := devStore.List(ctx, orgId, devicestore.DeviceListParams{UpdateStage: &check.stage})
+				devices, err := devStore.List(ctx, orgId, devicestore.DeviceListParams{UpdateStages: []string{check.stage}})
 				Expect(err).ToNot(HaveOccurred())
 				names := make([]string, 0, len(devices.Items))
 				for _, device := range devices.Items {
@@ -692,8 +693,29 @@ var _ = Describe("DeviceStore create", func() {
 				Expect(names).To(ConsistOf(check.want))
 			}
 
-			stage := "Staged"
-			params := devicestore.DeviceListParams{ListParams: store.ListParams{Limit: 1}, UpdateStage: &stage}
+			unavailable, err := devStore.List(ctx, orgId, devicestore.DeviceListParams{UpdateStages: []string{"Unavailable"}})
+			Expect(err).ToNot(HaveOccurred())
+			unavailableNames := make([]string, 0, len(unavailable.Items))
+			for _, device := range unavailable.Items {
+				unavailableNames = append(unavailableNames, lo.FromPtr(device.Metadata.Name))
+			}
+			Expect(unavailableNames).To(ConsistOf(
+				"stage-07-old-reboot", "stage-08-prerelease-reboot", "stage-08-unknown-reboot",
+				"stage-11-false-condition", "stage-13-invalid-build-reboot", "stage-14-unavailable-reason",
+			))
+
+			union, err := devStore.List(ctx, orgId, devicestore.DeviceListParams{UpdateStages: []string{"Staged", "Unavailable"}})
+			Expect(err).ToNot(HaveOccurred())
+			unionNames := make([]string, 0, len(union.Items))
+			for _, device := range union.Items {
+				unionNames = append(unionNames, lo.FromPtr(device.Metadata.Name))
+			}
+			Expect(unionNames).To(ConsistOf(
+				"stage-02-staged", "stage-06-staged", "stage-07-old-reboot", "stage-08-prerelease-reboot",
+				"stage-08-unknown-reboot", "stage-11-false-condition", "stage-13-invalid-build-reboot", "stage-14-unavailable-reason",
+			))
+
+			params := devicestore.DeviceListParams{ListParams: store.ListParams{Limit: 1}, UpdateStages: []string{"Staged"}}
 			first, err := devStore.List(ctx, orgId, params)
 			Expect(err).ToNot(HaveOccurred())
 			Expect(first.Items).To(HaveLen(1))
@@ -729,7 +751,7 @@ var _ = Describe("DeviceStore create", func() {
 			_, _, err = devStore.UpdateStatus(ctx, otherOrg, otherDevice, nil)
 			Expect(err).ToNot(HaveOccurred())
 			setLastSeen(db, otherOrg, "other-tenant-staged", time.Now().UTC())
-			tenantResult, err := devStore.List(ctx, orgId, devicestore.DeviceListParams{UpdateStage: &stage})
+			tenantResult, err := devStore.List(ctx, orgId, devicestore.DeviceListParams{UpdateStages: []string{"Staged"}})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(tenantResult.Items).To(HaveLen(2))
 		})
